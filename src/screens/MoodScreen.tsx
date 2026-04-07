@@ -77,6 +77,8 @@ export default function MoodScreen() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [isPlayingId, setIsPlayingId] = useState<string | null>(null);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [canLoadMore, setCanLoadMore] = useState(true);
   const [input, setInput] = useState<string>("");
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
@@ -91,7 +93,7 @@ export default function MoodScreen() {
 
   async function sendRequest(
     payload: { text?: string; action?: "default" | "more" | "refresh" },
-    options?: { visibleUserText?: string; keepInput?: boolean }
+    options?: { visibleUserText?: string; keepInput?: boolean; appendAssistantMessage?: boolean }
   ) {
     const trimmed = payload.text?.trim() ?? "";
     const visibleUserText = options?.visibleUserText ?? trimmed;
@@ -113,6 +115,7 @@ export default function MoodScreen() {
       setInput("");
     }
     setIsSending(true);
+    const previousTrackCount = tracks.length;
 
     try {
       const resp = await fetch(`${API_BASE_URL}/recommend`, {
@@ -138,16 +141,24 @@ export default function MoodScreen() {
       };
 
       setSessionId(data.sessionId);
-      setTracks(data.tracks);
+      if ((payload.action ?? "default") === "more") {
+        setTracks((prev) => data.tracks);
+        setCanLoadMore(data.tracks.length > previousTrackCount);
+      } else {
+        setTracks(data.tracks);
+        setCanLoadMore(true);
+      }
 
-      const assistantMsg: ChatMessage = {
-        id: makeId(),
-        role: "assistant",
-        text: data.assistantText,
-        createdAt: Date.now() + 1,
-      };
+      if (options?.appendAssistantMessage !== false) {
+        const assistantMsg: ChatMessage = {
+          id: makeId(),
+          role: "assistant",
+          text: data.assistantText,
+          createdAt: Date.now() + 1,
+        };
 
-      setMessages((prev) => [...prev, assistantMsg]);
+        setMessages((prev) => [...prev, assistantMsg]);
+      }
     } catch (e: any) {
       const errMsg: ChatMessage = {
         id: makeId(),
@@ -166,7 +177,16 @@ export default function MoodScreen() {
   }
 
   async function loadMoreSongs() {
-    await sendRequest({ action: "more" }, { visibleUserText: "Mehr Songs bitte" });
+    if (isSending || isLoadingMore || !canLoadMore || tracks.length === 0) return;
+    setIsLoadingMore(true);
+    try {
+      await sendRequest(
+        { action: "more" },
+        { visibleUserText: "", appendAssistantMessage: false, keepInput: true }
+      );
+    } finally {
+      setIsLoadingMore(false);
+    }
   }
 
   async function refreshSongs() {
@@ -276,20 +296,6 @@ export default function MoodScreen() {
             <Text style={{ color: "#8e8e8e" }}>Tippe auf einen Song, um ihn in Spotify abzuspielen.</Text>
             <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
               <TouchableOpacity
-                onPress={loadMoreSongs}
-                disabled={isSending}
-                style={{
-                  paddingVertical: 8,
-                  paddingHorizontal: 12,
-                  borderRadius: 999,
-                  backgroundColor: isSending ? "#1b1b1b" : "#191919",
-                  borderWidth: 1,
-                  borderColor: "#2a2a2a",
-                }}
-              >
-                <Text style={{ color: "white", fontWeight: "600" }}>Mehr Songs</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
                 onPress={refreshSongs}
                 disabled={isSending}
                 style={{
@@ -322,6 +328,10 @@ export default function MoodScreen() {
           data={tracks}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={header}
+          onEndReachedThreshold={0.35}
+          onEndReached={() => {
+            void loadMoreSongs();
+          }}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingBottom: 24,
@@ -350,6 +360,13 @@ export default function MoodScreen() {
               </Text>
             </TouchableOpacity>
           )}
+          ListFooterComponent={
+            isLoadingMore ? (
+              <Text style={{ color: "#8e8e8e", textAlign: "center", marginTop: 14 }}>
+                Lade weitere Songs...
+              </Text>
+            ) : null
+          }
         />
 
         <View
