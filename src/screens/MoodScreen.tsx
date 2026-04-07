@@ -89,26 +89,41 @@ export default function MoodScreen() {
 
   const chatMessages = useMemo(() => messages, [messages]);
 
-  async function sendMessage() {
-    const trimmed = input.trim();
-    if (!trimmed || isSending) return;
+  async function sendRequest(
+    payload: { text?: string; action?: "default" | "more" | "refresh" },
+    options?: { visibleUserText?: string; keepInput?: boolean }
+  ) {
+    const trimmed = payload.text?.trim() ?? "";
+    const visibleUserText = options?.visibleUserText ?? trimmed;
+    const shouldAppendUserMessage = visibleUserText.length > 0;
+    if ((payload.action === "default" && !trimmed) || isSending) return;
 
-    const userMsg: ChatMessage = {
-      id: makeId(),
-      role: "user",
-      text: trimmed,
-      createdAt: Date.now(),
-    };
+    if (shouldAppendUserMessage) {
+      const userMsg: ChatMessage = {
+        id: makeId(),
+        role: "user",
+        text: visibleUserText,
+        createdAt: Date.now(),
+      };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInput("");
+      setMessages((prev) => [...prev, userMsg]);
+    }
+
+    if (!options?.keepInput) {
+      setInput("");
+    }
     setIsSending(true);
 
     try {
       const resp = await fetch(`${API_BASE_URL}/recommend`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, text: trimmed, spotifyAccessToken: accessToken }),
+        body: JSON.stringify({
+          sessionId,
+          text: trimmed,
+          action: payload.action ?? "default",
+          spotifyAccessToken: accessToken,
+        }),
       });
 
       if (!resp.ok) {
@@ -144,6 +159,18 @@ export default function MoodScreen() {
     } finally {
       setIsSending(false);
     }
+  }
+
+  async function sendMessage() {
+    await sendRequest({ text: input, action: "default" });
+  }
+
+  async function loadMoreSongs() {
+    await sendRequest({ action: "more" }, { visibleUserText: "Mehr Songs bitte" });
+  }
+
+  async function refreshSongs() {
+    await sendRequest({ action: "refresh" }, { visibleUserText: "Neue Vorschläge bitte" });
   }
 
   function pushAssistantMessage(text: string) {
@@ -245,9 +272,39 @@ export default function MoodScreen() {
             Noch keine Songs – schreib zuerst eine Nachricht.
           </Text>
         ) : (
-          <Text style={{ color: "#8e8e8e", marginTop: 6 }}>
-            Tippe auf einen Song, um ihn in Spotify abzuspielen.
-          </Text>
+          <View style={{ marginTop: 6 }}>
+            <Text style={{ color: "#8e8e8e" }}>Tippe auf einen Song, um ihn in Spotify abzuspielen.</Text>
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+              <TouchableOpacity
+                onPress={loadMoreSongs}
+                disabled={isSending}
+                style={{
+                  paddingVertical: 8,
+                  paddingHorizontal: 12,
+                  borderRadius: 999,
+                  backgroundColor: isSending ? "#1b1b1b" : "#191919",
+                  borderWidth: 1,
+                  borderColor: "#2a2a2a",
+                }}
+              >
+                <Text style={{ color: "white", fontWeight: "600" }}>Mehr Songs</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={refreshSongs}
+                disabled={isSending}
+                style={{
+                  paddingVertical: 8,
+                  paddingHorizontal: 12,
+                  borderRadius: 999,
+                  backgroundColor: isSending ? "#1b1b1b" : "#191919",
+                  borderWidth: 1,
+                  borderColor: "#2a2a2a",
+                }}
+              >
+                <Text style={{ color: "white", fontWeight: "600" }}>Refresh</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         )}
       </View>
     </View>
