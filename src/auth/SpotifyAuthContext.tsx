@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useMemo, useState } from "react";
 import { NativeModules, Platform } from "react-native";
+import {
+  getSpotifyRedirectUri,
+  SPOTIFY_AUTH_SCOPES,
+  SPOTIFY_CLIENT_ID,
+  SPOTIFY_IOS_SCOPE_BITMASK,
+} from "../config/spotify";
 
 type SpotifyAuthContextValue = {
   accessToken: string | null;
@@ -15,20 +21,6 @@ export function useSpotifyAuth() {
   return ctx;
 }
 
-const SPOTIFY_CLIENT_ID = "43659c6380dc461e8aa2ed0489027087";
-
-const SCOPES = [
-  "app-remote-control",
-  "streaming",
-  "user-read-private",
-  "user-read-playback-state",
-  "user-modify-playback-state",
-  "user-read-currently-playing",
-  "user-top-read",
-  "user-read-recently-played",
-  "user-library-read",
-];
-
 type NativeSpotifyAuthModule = {
   authorize: (config: {
     clientID: string;
@@ -43,23 +35,6 @@ type NativeSpotifyAuthModule = {
 const nativeSpotifyAuth: NativeSpotifyAuthModule | null =
   (NativeModules as any).RNSpotifyRemoteAuth ?? null;
 
-const IOS_SCOPE_BITMASK =
-  (1 << 14) |
-  (1 << 13) |
-  (1 << 10) |
-  (1 << 15) |
-  (1 << 16) |
-  (1 << 17) |
-  (1 << 11) |
-  (1 << 18) |
-  (1 << 6);
-
-function getSpotifyRedirectUri() {
-  const envRedirect = process.env.EXPO_PUBLIC_SPOTIFY_REDIRECT_URI?.trim();
-  if (envRedirect) return envRedirect;
-  return "moodwave://spotify-auth";
-}
-
 export function SpotifyAuthProvider({ children }: { children: React.ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
 
@@ -71,7 +46,7 @@ export function SpotifyAuthProvider({ children }: { children: React.ReactNode })
 
       if (nativeSpotifyAuth?.authorize) {
         const scopesForPlatform: string[] | number =
-          Platform.OS === "ios" ? IOS_SCOPE_BITMASK : SCOPES;
+          Platform.OS === "ios" ? SPOTIFY_IOS_SCOPE_BITMASK : SPOTIFY_AUTH_SCOPES;
 
         await nativeSpotifyAuth.authorize({
           clientID: SPOTIFY_CLIENT_ID,

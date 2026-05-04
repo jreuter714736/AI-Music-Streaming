@@ -43,24 +43,6 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isConnectionRefusedError(err: unknown) {
-  const msg = String((err as any)?.message ?? err ?? "").toLowerCase();
-  return msg.includes("connection refused") || msg.includes("reconnect the transport");
-}
-
-async function wakeSpotifyApp() {
-  try {
-    const spotifyUrl = "spotify://";
-    const canOpen = await Linking.canOpenURL(spotifyUrl);
-    if (canOpen) {
-      await Linking.openURL(spotifyUrl);
-      await sleep(1800);
-    }
-  } catch {
-    // best effort only
-  }
-}
-
 async function waitForPlayerReady(remote: SpotifyRemoteNativeModule) {
   // On iOS the remote connection can be established a bit before playerAPI is ready.
   for (let attempt = 1; attempt <= 8; attempt += 1) {
@@ -80,6 +62,50 @@ async function waitForPlayerReady(remote: SpotifyRemoteNativeModule) {
   }
 }
 
+async function ensureTrackStarted(
+  remote: SpotifyRemoteNativeModule,
+  expectedUri: string
+) {
+  if (!remote.getPlayerState) return;
+
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    await sleep(350);
+    try {
+      const state = (await remote.getPlayerState()) as SpotifyRemotePlayerState | null;
+      if (state?.track?.uri === expectedUri) {
+        return;
+      }
+    } catch {
+      // Give the SDK a moment to settle before deciding playback did not start.
+    }
+  }
+
+  throw new Error("Spotify hat den gewaehlten Song noch nicht gestartet.");
+}
+
+function spotifyUriToTrackUrl(uri: string) {
+  const match = uri.match(/^spotify:track:([A-Za-z0-9]+)$/);
+  if (!match) return null;
+  return `https://open.spotify.com/track/${match[1]}`;
+}
+
+export async function openSpotifyAndPlayUri(uri: string) {
+  const spotifyAppUri = uri;
+  const canOpenSpotifyUri = await Linking.canOpenURL(spotifyAppUri);
+  if (canOpenSpotifyUri) {
+    await Linking.openURL(spotifyAppUri);
+    return;
+  }
+
+  const webUrl = spotifyUriToTrackUrl(uri);
+  if (webUrl) {
+    await Linking.openURL(webUrl);
+    return;
+  }
+
+  throw new Error("Spotify-Link konnte nicht geoeffnet werden.");
+}
+
 export function isSpotifyRemoteAvailable() {
   return Boolean(nativeRemote);
 }
@@ -92,29 +118,21 @@ export async function connectSpotifyRemote(accessToken: string) {
 
 export async function connectSpotifyRemoteWithRetry(accessToken: string, retries = 3) {
   let lastError: unknown;
-  const remote = ensureRemote();
   for (let attempt = 1; attempt <= retries; attempt += 1) {
     try {
       await connectSpotifyRemote(accessToken);
       return;
     } catch (err) {
       lastError = err;
-      if (isConnectionRefusedError(err) && remote.disconnect) {
-        try {
-          await remote.disconnect();
-        } catch {
-          // ignore disconnect failures between retries
-        }
-        await wakeSpotifyApp();
-      }
       if (attempt < retries) {
-        await sleep(1200);
+        await sleep(400);
       }
     }
   }
-  if (isConnectionRefusedError(lastError)) {
+  const msg = String((lastError as any)?.message ?? lastError ?? "").toLowerCase();
+  if (msg.includes("connection refused") || msg.includes("reconnect the transport")) {
     throw new Error(
-      "Spotify Remote Verbindung abgelehnt. Bitte Spotify oeffnen, einen Song kurz starten und dann wieder in die App wechseln."
+      "Spotify ist im Hintergrund noch nicht fuer Remote-Wiedergabe bereit. Oeffne Spotify einmal manuell, starte dort kurz einen Song, gehe zurueck in die App und tippe den Track erneut an."
     );
   }
   throw lastError;
@@ -128,21 +146,9 @@ export async function isSpotifyRemoteConnected() {
 
 export async function playSpotifyUri(uri: string) {
   const remote = ensureRemote();
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    try {
-      await waitForPlayerReady(remote);
-      await remote.playUri(uri);
-      return;
-    } catch (err) {
-      lastError = err;
-      const msg = String((err as any)?.message ?? err ?? "").toLowerCase();
-      const isPlayerNotReady = msg.includes("player is not ready");
-      if (!isPlayerNotReady || attempt === 8) break;
-      await sleep(300);
-    }
-  }
-  throw lastError;
+  await waitForPlayerReady(remote);
+  await remote.playUri(uri);
+  await ensureTrackStarted(remote, uri);
 }
 
 export async function pauseSpotifyRemote() {
